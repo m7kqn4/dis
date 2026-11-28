@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Графический метод решения матричной игры 2×3">
+  <title>Графический метод матричных игр</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <div class="eyebrow">Дискретное программирование · Матричные игры</div>
+      <h1>Графический метод</h1>
+      <p class="subtitle">Два самостоятельных расчёта: по исходной матрице A и по положительной транспонированной матрице Aᵀ.</p>
+    </header>
+
+    <section class="panel input-panel">
+      <div class="section-heading">
+        <div>
+          <div class="step-label">01 / Исходные данные</div>
+          <h2>Матрица выигрышей</h2>
+        </div>
+        <span class="matrix-size">2 × 3</span>
+      </div>
+      <p class="hint">Введите элементы матрицы. Считается, что это выигрыши первого игрока: он максимизирует выигрыш, второй игрок его минимизирует.</p>
+      <div class="matrix-wrap">
+        <div class="matrix-bracket left-bracket" aria-hidden="true"></div>
+        <table class="matrix" aria-label="Матрица выигрышей 2 на 3">
+          <thead><tr><th></th><th>B₁</th><th>B₂</th><th>B₃</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">A₁</th>
+              <td><input id="a11" type="number" step="any" value="4" aria-label="a11"></td>
+              <td><input id="a12" type="number" step="any" value="2" aria-label="a12"></td>
+              <td><input id="a13" type="number" step="any" value="6" aria-label="a13"></td>
+            </tr>
+            <tr><th scope="row">A₂</th>
+              <td><input id="a21" type="number" step="any" value="1" aria-label="a21"></td>
+              <td><input id="a22" type="number" step="any" value="5" aria-label="a22"></td>
+              <td><input id="a23" type="number" step="any" value="3" aria-label="a23"></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="matrix-bracket right-bracket" aria-hidden="true"></div>
+      </div>
+      <div class="input-actions">
+        <button class="button button-primary" id="solveBtn">Рассчитать игру</button>
+        <button class="button button-quiet" id="exampleBtn" type="button">Вернуть пример</button>
+      </div>
+      <div class="error-message" id="error" role="alert" aria-live="polite"></div>
+    </section>
+
+    <section class="panel result-panel" id="resultPanel" hidden>
+      <div class="section-heading">
+        <div>
+          <div class="step-label">02 / Результат</div>
+          <h2>Два независимых результата</h2>
+        </div>
+        <span class="status-pill">Найдено</span>
+      </div>
+      <div class="result-grid">
+        <article class="result-card">
+          <div class="result-caption">Ответ по исходной матрице A</div>
+          <div class="result-vector" id="xResult">x* = (—; —)</div>
+          <div class="result-note">Оптимальная стратегия первого игрока</div>
+          <div class="value-result" id="valueOriginalResult">v₁ = —</div>
+          <div class="result-note">Цена игры, найденная по исходной задаче</div>
+        </article>
+        <article class="result-card">
+          <div class="result-caption">Ответ по двойственной матрице −Aᵀ</div>
+          <div class="result-vector" id="yResult">y* = (—; —; —)</div>
+          <div class="result-note">Оптимальная стратегия второго игрока</div>
+          <div class="value-result" id="valueDualResult">v₂ = —</div>
+          <div class="result-note">Цена исходной игры, восстановленная из двойственной задачи</div>
+        </article>
+      </div>
+      <div class="details-toggle-wrap">
+        <button class="button button-outline" id="detailsBtn" aria-expanded="false" aria-controls="details">
+          <span id="detailsButtonText">Развернуть решение</span>
+          <span class="chevron" aria-hidden="true">⌄</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="details" id="details" hidden>
+      <div class="method-columns">
+        <article class="panel method-column">
+          <div class="method-heading">
+            <div class="step-label">МЕТОД 1 · ИСХОДНАЯ ИГРА</div>
+            <h2>Матрица A (2 × 3)</h2>
+          </div>
+          <p class="hint">Первый игрок выбирает одну из двух строк, второй — один из трёх столбцов. Максимизируем нижнюю огибающую.</p>
+          <h3 class="subheading">Функции выигрыша</h3>
+          <div class="formula-list" id="formulaOriginal"></div>
+          <h3 class="subheading">График нижней огибающей</h3>
+          <div class="chart-container"><canvas id="chartOriginal" aria-label="График исходной матрицы A"></canvas></div>
+          <p class="chart-explanation">Оптимальная точка даёт вероятность x₁ и цену игры v₁.</p>
+          <div class="method-solution" id="originalExplanation"></div>
+        </article>
+
+        <article class="panel method-column">
+          <div class="method-heading">
+            <div class="step-label">МЕТОД 2 · ОТДЕЛЬНАЯ ИГРА</div>
+            <h2>Положительная матрица Aᵀ (3 × 2)</h2>
+          </div>
+          <p class="hint">Транспонируем A без изменения знаков. Первый игрок выбирает одну из трёх строк, второй — один из двух столбцов. Минимизируем верхнюю огибающую.</p>
+          <h3 class="subheading">Функции выигрыша</h3>
+          <div class="formula-list" id="formulaTransposed"></div>
+          <h3 class="subheading">График верхней огибающей</h3>
+          <div class="chart-container"><canvas id="chartTransposed" aria-label="График положительной транспонированной матрицы Aᵀ"></canvas></div>
+          <p class="chart-explanation">Оптимальная точка даёт вероятность y₁ и цену отдельной игры v₂.</p>
+          <div class="method-solution" id="transposedExplanation"></div>
+        </article>
+      </div>
+    </section>
+
+    <footer>Интерактивная реализация графического метода для матричных игр 2 × 3</footer>
+  </main>
+</body>
+</html>
