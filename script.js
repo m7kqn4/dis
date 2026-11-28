@@ -1,272 +1,748 @@
+
 "use strict";
 const $ = id => document.getElementById(id);
 const EPS = 1e-9;
 let currentSolution = null;
 
 function fmt(n, digits=4) {
-  if (Math.abs(n)<EPS) n=0;
-  if (Math.abs(n-1)<EPS) n=1;
+  if (Math.abs(n) < EPS) n = 0;
+  if (Math.abs(n-1) < EPS) n = 1;
   return Number(n.toFixed(digits)).toString().replace('.', ',');
 }
-const vec = a => "(" + a.map(x=>fmt(x)).join("; ") + ")";
+const vec = a => "(" + a.map(x => fmt(x)).join("; ") + ")";
 
 function readMatrix() {
-  const ids=["a11","a12","a13","a21","a22","a23"];
-  if (ids.some(id => $(id).value.trim()==="")) throw new Error("Заполните все шесть элементов матрицы.");
-  const n=ids.map(id=>Number($(id).value));
-  if (n.some(x=>!Number.isFinite(x))) throw new Error("В матрице должны быть корректные числа.");
-  return [n.slice(0,3),n.slice(3,6)];
+  const ids = ["a11","a12","a13","a21","a22","a23"];
+  if (ids.some(id => $(id).value.trim() === "")) throw new Error("Заполните все шесть элементов матрицы.");
+  const n = ids.map(id => Number($(id).value));
+  if (n.some(x => !Number.isFinite(x))) throw new Error("В матрице должны быть корректные числа.");
+  return [n.slice(0,3), n.slice(3,6)];
 }
 
-// Three affine payoff functions Vj(t)=a1j*t+a2j*(1-t).
-function makeLines(A) {
-  return [0,1,2].map(j=>({slope:A[0][j]-A[1][j],intercept:A[1][j],name:`V${j+1}`}));
-}
 function intersections(lines) {
-  const xs=[0,1];
-  for(let i=0;i<3;i++) for(let j=i+1;j<3;j++) {
-    const d=lines[i].slope-lines[j].slope;
-    if(Math.abs(d)<EPS) continue;
-    const x=(lines[j].intercept-lines[i].intercept)/d;
-    if(x>=-EPS && x<=1+EPS) xs.push(Math.max(0,Math.min(1,x)));
+  const xs = [0,1];
+  for (let i=0; i<lines.length; i++) for (let j=i+1; j<lines.length; j++) {
+    const d = lines[i].slope - lines[j].slope;
+    if (Math.abs(d) < EPS) continue;
+    const x = (lines[j].intercept-lines[i].intercept)/d;
+    if (x >= -EPS && x <= 1+EPS) xs.push(Math.max(0, Math.min(1,x)));
   }
-  return [...new Set(xs.map(x=>Number(x.toFixed(12))))];
+  return [...new Set(xs.map(x => Number(x.toFixed(12))))];
 }
-const valuesAt=(lines,x)=>lines.map(l=>l.slope*x+l.intercept);
+const valuesAt = (lines,x) => lines.map(l => l.slope*x+l.intercept);
 
-// Original game: maximize the lower envelope.
+// Метод 1: исходная матрица A (2x3).
+// Максимизируем нижнюю огибающую.
 function solveOriginal(A) {
-  const lines=makeLines(A); let xStar=0,vStar=-Infinity;
-  for(const x of intersections(lines)) {
-    const v=Math.min(...valuesAt(lines,x));
-    if(v>vStar+EPS) {xStar=x;vStar=v;}
+  const lines = [0,1,2].map(j => ({
+    slope: A[0][j]-A[1][j],
+    intercept: A[1][j],
+    name: `V${j+1}`
+  }));
+  let x1 = 0, value = -Infinity;
+  for (const t of intersections(lines)) {
+    const candidate = Math.min(...valuesAt(lines,t));
+    if (candidate > value+EPS) {
+      x1=t;
+      value=candidate;
+    }
   }
-  return {lines,x1:xStar,value:vStar};
+  return {lines, x1, x:[x1,1-x1], value};
 }
 
-// Dual game: matrix -A^T (3x2). The three lines are the payoffs
-// of the dual row player's pure strategies. The minimizing upper envelope
-// gives the dual value -v independently of the original graphical method.
-function solveTransposed(A) {
-  const lines = [0,1,2].map(j => ({
-    slope: (-A[0][j])-(-A[1][j]),
-    intercept: -A[1][j],
+// Метод 2: двойственная матрица B=-A^T (3x2).
+// Минимизируем верхнюю огибающую.
+function solveDualGraph(A) {
+  const B = [0,1,2].map(j => [-A[0][j], -A[1][j]]);
+  const lines = B.map((row,j) => ({
+    slope: row[0]-row[1],
+    intercept: row[1],
     name: `U${j+1}`
   }));
-  let y1=0, dualValue=Infinity;
-  for(const t of intersections(lines)) {
-    const w=Math.max(...valuesAt(lines,t));
-    if(w<dualValue-EPS) {y1=t;dualValue=w;}
+  let x1 = 0, dualValue = Infinity;
+  for (const t of intersections(lines)) {
+    const candidate = Math.max(...valuesAt(lines,t));
+    if (candidate < dualValue-EPS) {
+      x1=t;
+      dualValue=candidate;
+    }
   }
-  return {lines,y1,value:dualValue};
+  return {B, lines, x1, x:[x1,1-x1], value:dualValue};
 }
 
-// Solve two linear equations a*x+b*y=c; d*x+e*y=f.
 function solve2(a,b,d,e,c,f) {
   const det=a*e-b*d;
-  if(Math.abs(det)<EPS) return null;
-  return [(c*e-b*f)/det,(a*f-c*d)/det];
+  if (Math.abs(det)<EPS) return null;
+  return [(c*e-b*f)/det, (a*f-c*d)/det];
 }
 
-// Find a feasible optimal original y=(y1,y2,y3).
-// Set y3=1-y1-y2 and enumerate vertices of the feasible polygon.
-function recoverY(A,v) {
-  // Constraints are a*y1+b*y2 <= c.
-  const C=[
-    {a:-1,b:0,c:0}, {a:0,b:-1,c:0}, {a:1,b:1,c:1}
+// Независимое восстановление стратегии игрока с тремя чистыми стратегиями.
+// relation="le": ограничения M^T*y <= threshold.
+// relation="ge": ограничения M^T*y >= threshold.
+function recoverThreeStrategy(matrix, threshold, relation) {
+  const rowCount = matrix.length;
+  const colCount = matrix[0].length;
+  if (rowCount !== 3) throw new Error("Для восстановления стратегии требуется три чистые стратегии.");
+
+  // y1>=0, y2>=0, y1+y2<=1; y3=1-y1-y2.
+  const C = [
+    {a:-1,b:0,c:0},
+    {a:0,b:-1,c:0},
+    {a:1,b:1,c:1}
   ];
-  for(let i=0;i<2;i++) C.push({
-    a:A[i][0]-A[i][2], b:A[i][1]-A[i][2], c:v-A[i][2]
-  });
-  const candidates=[];
-  for(let i=0;i<C.length;i++) for(let j=i+1;j<C.length;j++) {
-    const p=solve2(C[i].a,C[i].b,C[j].a,C[j].b,C[i].c,C[j].c);
-    if(!p) continue;
-    const [y1,y2]=p, y3=1-y1-y2, raw=[y1,y2,y3];
-    if(raw.some(z=>z < -1e-7)) continue;
-    const y=raw.map(z=>Math.abs(z)<1e-8?0:z);
-    const payoffs=A.map(row=>row.reduce((s,a,k)=>s+a*y[k],0));
-    if(payoffs.some(z=>z>v+1e-7)) continue;
-    candidates.push({y,payoffs});
+
+  for (let k=0; k<colCount; k++) {
+    const b0=matrix[0][k], b1=matrix[1][k], b2=matrix[2][k];
+    if (relation === "le") {
+      C.push({
+        a:b0-b2,
+        b:b1-b2,
+        c:threshold-b2
+      });
+    } else {
+      C.push({
+        a:b2-b0,
+        b:b2-b1,
+        c:b2-threshold
+      });
+    }
   }
-  if(!candidates.length) throw new Error("Не удалось восстановить стратегию y. Проверьте матрицу.");
-  // Select a feasible vertex with the fewest positive probabilities.
-  candidates.sort((a,b)=>a.y.filter(z=>z>1e-7).length-b.y.filter(z=>z>1e-7).length);
+
+  const candidates=[];
+  for (let i=0;i<C.length;i++) for (let j=i+1;j<C.length;j++) {
+    const p=solve2(
+      C[i].a,C[i].b,
+      C[j].a,C[j].b,
+      C[i].c,C[j].c
+    );
+    if (!p) continue;
+
+    const [y1,y2]=p;
+    const raw=[y1,y2,1-y1-y2];
+    if (raw.some(z=>z < -1e-7)) continue;
+
+    const y=raw.map(z=>Math.abs(z)<1e-8?0:z);
+    const payoffs=Array.from({length:colCount},(_,k)=>
+      matrix.reduce((sum,row,i)=>sum+row[k]*y[i],0)
+    );
+
+    const feasible = relation === "le"
+      ? payoffs.every(z=>z<=threshold+1e-7)
+      : payoffs.every(z=>z>=threshold-1e-7);
+
+    if (feasible) candidates.push({y,payoffs});
+  }
+
+  if (!candidates.length) {
+    throw new Error("Не удалось независимо восстановить стратегию второго игрока для одного из методов.");
+  }
+
+  candidates.sort((a,b)=>{
+    const count =
+      a.y.filter(z=>z>1e-7).length -
+      b.y.filter(z=>z>1e-7).length;
+    if (count) return count;
+    return a.y[0]-b.y[0] || a.y[1]-b.y[1];
+  });
+
   return candidates[0];
 }
 
-function verify(A,x,y,v) {
-  const rowPayoffs=A.map(row=>row.reduce((s,a,j)=>s+a*y[j],0));
-  const colPayoffs=[0,1,2].map(j=>A[0][j]*x[0]+A[1][j]*x[1]);
+function verifyOriginal(A,x,y,v) {
+  const rowPayoffs=A.map(row=>
+    row.reduce((s,a,j)=>s+a*y[j],0)
+  );
+  const colPayoffs=[0,1,2].map(j=>
+    A[0][j]*x[0]+A[1][j]*x[1]
+  );
+
   const tol=2e-6;
-  const xOK=Math.abs(x[0]+x[1]-1)<tol && x.every(z=>z>=-tol);
-  const yOK=Math.abs(y.reduce((s,z)=>s+z,0)-1)<tol && y.every(z=>z>=-tol);
-  const rowsOK=rowPayoffs.every(z=>z<=v+tol);
-  const colsOK=colPayoffs.every(z=>z>=v-tol);
-  const expected=x[0]*rowPayoffs[0]+x[1]*rowPayoffs[1];
-  const valueOK=Math.abs(expected-v)<tol;
-  return {rowPayoffs,colPayoffs,success:xOK&&yOK&&rowsOK&&colsOK&&valueOK};
+  const success=
+    Math.abs(x[0]+x[1]-1)<tol &&
+    x.every(z=>z>=-tol) &&
+    Math.abs(y.reduce((s,z)=>s+z,0)-1)<tol &&
+    y.every(z=>z>=-tol) &&
+    rowPayoffs.every(z=>z<=v+tol) &&
+    colPayoffs.every(z=>z>=v-tol);
+
+  return {rowPayoffs,colPayoffs,success};
 }
 
+function verifyDual(B,x,y,w) {
+  const rowPayoffs=B.map(row=>
+    row[0]*x[0]+row[1]*x[1]
+  );
+  const colPayoffs=[0,1].map(k=>
+    B.reduce((sum,row,i)=>sum+row[k]*y[i],0)
+  );
+
+  const tol=2e-6;
+  const success=
+    Math.abs(x[0]+x[1]-1)<tol &&
+    x.every(z=>z>=-tol) &&
+    Math.abs(y.reduce((s,z)=>s+z,0)-1)<tol &&
+    y.every(z=>z>=-tol) &&
+    rowPayoffs.every(z=>z<=w+tol) &&
+    colPayoffs.every(z=>z>=w-tol);
+
+  return {rowPayoffs,colPayoffs,success};
+}
+
+// ДВА НЕЗАВИСИМЫХ РЕШЕНИЯ.
 function solveGame(A) {
-  // Each graphical method is solved independently.
-  const original=solveOriginal(A);
-  const transposed=solveTransposed(A);
-  const valueOriginal=original.value;
-  const valueDual=-transposed.value; // convert the value of -A^T back to A
-  if(Math.abs(valueOriginal-valueDual)>2e-6)
-    throw new Error("Два графических метода дали разные цены игры. Проверьте построение графиков и матрицу.");
 
-  const x=[original.x1,1-original.x1];
-  // Recover the second player's strategy from the independently obtained
-  // value of the dual graphical problem, not from the first method's x.
-  const yResult=recoverY(A,valueDual);
-  const check=verify(A,x,yResult.y,valueOriginal);
-  if(!check.success) throw new Error("Проверка найденных стратегий не пройдена.");
-  return {A,original,transposed,x,y:yResult.y,valueOriginal,valueDual,check};
+  // МЕТОД 1. Исходная матрица A.
+  const original=solveOriginal(A);
+
+  // y для первого метода ищем непосредственно из A^T*y <= v1.
+  const transposedA=[0,1,2].map(j=>[
+    A[0][j],
+    A[1][j]
+  ]);
+  const yOriginal=recoverThreeStrategy(
+    transposedA,
+    original.value,
+    "le"
+  );
+
+  const checkOriginal=verifyOriginal(
+    A,
+    original.x,
+    yOriginal.y,
+    original.value
+  );
+
+  if (!checkOriginal.success) {
+    throw new Error("Проверка исходного метода не пройдена.");
+  }
+
+  const methodOriginal={
+    x:original.x,
+    y:yOriginal.y,
+    value:original.value,
+    check:checkOriginal
+  };
+
+  // МЕТОД 2. Двойственная матрица -A^T.
+  const dual=solveDualGraph(A);
+
+  // y для второго метода ищем независимо из B^T*y >= w2.
+  const yDual=recoverThreeStrategy(
+    dual.B,
+    dual.value,
+    "ge"
+  );
+
+  const checkDual=verifyDual(
+    dual.B,
+    dual.x,
+    yDual.y,
+    dual.value
+  );
+
+  if (!checkDual.success) {
+    throw new Error("Проверка двойственного метода не пройдена.");
+  }
+
+  const methodDual={
+    x:dual.x,
+    y:yDual.y,
+    value:-dual.value,
+    dualValue:dual.value,
+    check:checkDual
+  };
+
+  if (Math.abs(methodOriginal.value-methodDual.value)>2e-6) {
+    throw new Error("Два метода дали разные цены игры. Проверьте вычисления и матрицу.");
+  }
+
+  return {
+    A,
+    original,
+    dual,
+    methodOriginal,
+    methodDual
+  };
 }
 
-function drawChart(canvasId,lines,mode,xOptimal,value) {
-  const canvas=$(canvasId), width=Math.max(270,canvas.clientWidth||440), height=300;
+function drawChart(canvasId,lines,mode,xOptimal,value,valueSymbol="v") {
+  const canvas=$(canvasId);
+  const width=Math.max(270,canvas.clientWidth||440);
+  const height=300;
   const dpr=window.devicePixelRatio||1;
-  canvas.width=Math.round(width*dpr); canvas.height=Math.round(height*dpr);
-  const ctx=canvas.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0);
-  const p={l:48,r:16,t:18,b:43}, pw=width-p.l-p.r, ph=height-p.t-p.b;
-  const all=[]; lines.forEach(l=>all.push(l.intercept,l.slope+l.intercept)); all.push(value);
-  let min=Math.min(...all),max=Math.max(...all);
-  if(max-min<1e-8){min-=1;max+=1;}
-  const m=(max-min)*.14; min-=m; max+=m;
-  // Целочисленный шаг: горизонтальные линии сетки совпадают с целыми подписями.
+
+  canvas.width=Math.round(width*dpr);
+  canvas.height=Math.round(height*dpr);
+
+  const ctx=canvas.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+
+  const p={l:54,r:16,t:18,b:43};
+  const pw=width-p.l-p.r;
+  const ph=height-p.t-p.b;
+
+  const all=[];
+  lines.forEach(l=>all.push(l.intercept,l.slope+l.intercept));
+  all.push(value);
+
+  let min=Math.min(...all);
+  let max=Math.max(...all);
+
+  if(max-min<1e-8){
+    min-=1;
+    max+=1;
+  }
+
+  const pad=(max-min)*.14;
+  min-=pad;
+  max+=pad;
+
+  // Целочисленные равномерные деления оси Y.
   const tickStep=Math.max(1,Math.ceil((max-min)/4));
   min=Math.floor(min/tickStep)*tickStep;
   max=Math.ceil(max/tickStep)*tickStep;
-  if(max===min)max=min+tickStep;
+
+  if(max===min) max=min+tickStep;
+
   const yTicks=[];
-  for(let z=min;z<=max;z+=tickStep)yTicks.push(z);
-  const X=x=>p.l+x*pw, Y=y=>p.t+(max-y)/(max-min)*ph;
+  for(let z=min;z<=max+EPS;z+=tickStep) yTicks.push(z);
+
+  const X=x=>p.l+x*pw;
+  const Y=y=>p.t+(max-y)/(max-min)*ph;
+
   const colors=["#438fbd","#65ad9d","#9a86c5"];
+
   ctx.clearRect(0,0,width,height);
-  ctx.strokeStyle="#e8f0f5";ctx.lineWidth=1;
+
+  // Горизонтальная сетка: подписи строго на уровне своих линий.
+  ctx.strokeStyle="#e8f0f5";
+  ctx.lineWidth=1;
+
   yTicks.forEach(z=>{
     const yy=Y(z);
-    ctx.beginPath();ctx.moveTo(p.l,yy);ctx.lineTo(width-p.r,yy);ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(p.l,yy);
+    ctx.lineTo(width-p.r,yy);
+    ctx.stroke();
+
+    ctx.strokeStyle="#8295a3";
+    ctx.beginPath();
+    ctx.moveTo(p.l-4,yy);
+    ctx.lineTo(p.l,yy);
+    ctx.stroke();
+
+    ctx.strokeStyle="#e8f0f5";
   });
+
+  // Вертикальная сетка.
   for(let i=0;i<=4;i++){
-    const xx=p.l+pw*i/4;
-    ctx.beginPath();ctx.moveTo(xx,p.t);ctx.lineTo(xx,height-p.b);ctx.stroke();
+    const xx=X(i/4);
+    ctx.beginPath();
+    ctx.moveTo(xx,p.t);
+    ctx.lineTo(xx,height-p.b);
+    ctx.stroke();
   }
-  ctx.fillStyle="#8295a3";ctx.font="11px Arial";ctx.textAlign="center";
-  for(let i=0;i<=4;i++)ctx.fillText(fmt(i/4,2),X(i/4),height-22);
-  ctx.textAlign="right";
-  yTicks.forEach(z=>ctx.fillText(String(z),p.l-8,Y(z)+4));
-  lines.forEach((l,i)=>{
-    ctx.beginPath();ctx.strokeStyle=colors[i];ctx.lineWidth=2;
-    ctx.moveTo(X(0),Y(l.intercept));ctx.lineTo(X(1),Y(l.slope+l.intercept));ctx.stroke();
-    const t=.78;ctx.fillStyle=colors[i];ctx.font="12px Arial";ctx.textAlign="left";
-    ctx.fillText(`${mode==="lower"?"V":"U"}${i+1}`,X(t)+5,Y(l.slope*t+l.intercept)-6);
-  });
-  // Both graphs use lower envelopes: A for x*, -A^T for y*.
-  ctx.beginPath();ctx.strokeStyle="#244e6a";ctx.lineWidth=3.5;
-  for(let i=0;i<=300;i++){
-    const t=i/300, vv=valuesAt(lines,t);
-    const env=mode==="upper"?Math.max(...vv):Math.min(...vv);
-    if(i===0)ctx.moveTo(X(t),Y(env));else ctx.lineTo(X(t),Y(env));
-  }
+
+  // Оси.
+  ctx.strokeStyle="#8ca1af";
+  ctx.lineWidth=1.2;
+  ctx.beginPath();
+  ctx.moveTo(p.l,p.t);
+  ctx.lineTo(p.l,height-p.b);
+  ctx.lineTo(width-p.r,height-p.b);
   ctx.stroke();
-  ctx.fillStyle="#244e6a";ctx.beginPath();ctx.arc(X(xOptimal),Y(value),5,0,Math.PI*2);ctx.fill();
-  ctx.save();ctx.setLineDash([5,4]);ctx.strokeStyle="#7ca9c4";ctx.lineWidth=1.2;
-  ctx.beginPath();ctx.moveTo(X(xOptimal),Y(value));ctx.lineTo(X(xOptimal),height-p.b);ctx.stroke();
-  ctx.beginPath();ctx.strokeStyle="#9ab8ca";ctx.moveTo(p.l,Y(value));ctx.lineTo(width-p.r,Y(value));ctx.stroke();ctx.restore();
-  ctx.fillStyle="#244e6a";ctx.font="bold 11px Arial";ctx.textAlign="center";
-  ctx.fillText(`${mode==="lower"?"x₁":"y₁"} = ${fmt(xOptimal)}`,X(xOptimal),height-p.b+16);
-  ctx.textAlign="left";ctx.fillText(`ур. = ${fmt(value)}`,Math.min(X(xOptimal)+9,width-68),Math.max(13,Y(value)-10));
-  ctx.fillStyle="#8295a3";ctx.font="11px Arial";ctx.textAlign="center";
-  ctx.fillText(mode==="lower"?"Вероятность x₁":"Вероятность y₁",p.l+pw/2,height-3);
-}
 
-function renderDetails(s) {
-  $("formulaOriginal").innerHTML=s.A[0].map((a,j)=>
-    `<div class="formula-item"><strong>Стратегия B${j+1}</strong>V<sub>${j+1}</sub>(x₁) = ${fmt(a)}x₁ + ${fmt(s.A[1][j])}(1 − x₁)</div>`).join("");
-  $("formulaTransposed").innerHTML=s.A[0].map((a,j)=>
-    `<div class="formula-item"><strong>Стратегия A${j+1}</strong>U<sub>${j+1}</sub>(y₁) = −${fmt(a)}y₁ − ${fmt(s.A[1][j])}(1 − y₁)</div>`).join("");
+  // Подписи Y.
+  ctx.fillStyle="#647d8d";
+  ctx.font="11px Arial";
+  ctx.textAlign="right";
 
-  const candidates=s.original.lines;
-  const pts=intersections(candidates);
-  const candidateRows=pts.map(t=>{
-    const vals=valuesAt(candidates,t), lower=Math.min(...vals);
-    return {t,lower};
-  }).sort((a,b)=>a.t-b.t);
-  $("candidateExplanation").innerHTML=`
-    <p>Пусть x₁ = p, тогда x₂ = 1 − p, где 0 ≤ p ≤ 1. Для каждой чистой стратегии второго игрока получаем линейную функцию Vⱼ(x₁).</p>
-    <p>Кандидатами на максимум нижней огибающей являются концы отрезка [0; 1] и точки пересечения прямых, лежащие на этом отрезке.</p>
-    <div class="math-line">${candidateRows.map(o=>`x₁ = ${fmt(o.t)}: min(V₁,V₂,V₃) = ${fmt(o.lower)}`).join("<br>")}</div>
-    <p>Наибольшее значение нижней огибающей равно <strong>${fmt(s.valueOriginal)}</strong>. Оно достигается при x₁ = <strong>${fmt(s.x[0])}</strong>, поэтому x₂ = <strong>${fmt(s.x[1])}</strong>.</p>
-    <p>Оптимальная стратегия первого игрока: <strong>x* = ${vec(s.x)}</strong>. Цена игры: <strong>v = ${fmt(s.valueOriginal)}</strong>.</p>
-    <p>На втором графике рассматривается −Aᵀ: минимум верхней огибающей равен <strong>${fmt(s.transposed.value)}</strong>, то есть <strong>−v₂</strong>.</p>`;
-
-  const active=s.x.map((p,i)=>p>1e-7?i:-1).filter(i=>i>=0);
-  const equalities=active.map(i=>
-    `A<sub>${i+1}</sub>·y = ${s.A[i].map((a,j)=>`${fmt(a)}y<sub>${j+1}</sub>`).join(" + ")}`
-  ).join("<br>");
-  $("yCalculation").innerHTML=`
-    <p>Стратегия второго игрока находится в исходной игре. Ищем вероятности y₁, y₂, y₃, для которых y₁ + y₂ + y₃ = 1, yⱼ ≥ 0, а ожидаемый выигрыш первого игрока при каждой его чистой стратегии не превосходит v₂.</p>
-    <div class="math-line">${equalities}</div>
-    <div class="math-line">A·y ≤ v₂·(1; 1), &nbsp; y₁ + y₂ + y₃ = 1, &nbsp; yⱼ ≥ 0.</div>
-    <p>Перебираем вершины области допустимых решений и выбираем допустимую стратегию, обеспечивающую минимальный максимум выигрышей по строкам; ограничение берётся с учётом значения, найденного на графике −Aᵀ.</p>
-    <div class="math-line"><strong>y* = ${vec(s.y)}</strong></div>
-    <p>При этой стратегии выигрыши первого игрока для чистых стратегий A₁ и A₂ равны (${s.check.rowPayoffs.map(fmt).join("; ")}). Их максимум равен <strong>${fmt(Math.max(...s.check.rowPayoffs))}</strong>.</p>`;
-  $("verification").innerHTML=`
-    <p>Сумма вероятностей первого игрока: x₁ + x₂ = <strong>${fmt(s.x[0]+s.x[1])}</strong>.</p>
-    <p>Сумма вероятностей второго игрока: y₁ + y₂ + y₃ = <strong>${fmt(s.y.reduce((a,b)=>a+b,0))}</strong>.</p>
-    <div class="math-line">A·y = (${s.check.rowPayoffs.map(fmt).join("; ")}), все значения не превосходят v = ${fmt(s.valueOriginal)}.</div>
-    <div class="math-line">xᵀ·A = (${s.check.colPayoffs.map(fmt).join("; ")}), все значения не меньше v = ${fmt(s.valueOriginal)}.</div>
-    <div class="math-line"><strong>Проверка пройдена:</strong> стратегии удовлетворяют условиям оптимальности, v₁ = ${fmt(s.valueOriginal)} и v₂ = ${fmt(s.valueDual)} совпадают.</div>`;
-}
-function renderSolution(s){
-  renderDetails(s);
-  requestAnimationFrame(()=>{
-    drawChart("chartOriginal",s.original.lines,"lower",s.x[0],s.valueOriginal);
-    drawChart("chartTransposed",s.transposed.lines,"upper",s.transposed.y1,s.transposed.value);
+  yTicks.forEach(z=>{
+    ctx.fillText(String(z),p.l-8,Y(z)+4);
   });
+
+  // Деления X.
+  ctx.textAlign="center";
+
+  for(let i=0;i<=4;i++){
+    const xx=X(i/4);
+
+    ctx.strokeStyle="#8295a3";
+    ctx.beginPath();
+    ctx.moveTo(xx,height-p.b);
+    ctx.lineTo(xx,height-p.b+4);
+    ctx.stroke();
+
+    ctx.fillStyle="#647d8d";
+    ctx.fillText(fmt(i/4,2),xx,height-22);
+  }
+
+  // Три функции.
+  lines.forEach((l,i)=>{
+    ctx.beginPath();
+    ctx.strokeStyle=colors[i];
+    ctx.lineWidth=2;
+
+    ctx.moveTo(X(0),Y(l.intercept));
+    ctx.lineTo(X(1),Y(l.slope+l.intercept));
+    ctx.stroke();
+
+    const t=.78;
+    ctx.fillStyle=colors[i];
+    ctx.font="12px Arial";
+    ctx.textAlign="left";
+    ctx.fillText(
+      `${mode==="lower"?"V":"U"}${i+1}`,
+      X(t)+5,
+      Y(l.slope*t+l.intercept)-6
+    );
+  });
+
+  // Огибающая.
+  ctx.beginPath();
+  ctx.strokeStyle="#244e6a";
+  ctx.lineWidth=3.5;
+
+  for(let i=0;i<=300;i++){
+    const t=i/300;
+    const vv=valuesAt(lines,t);
+    const env=mode==="lower"
+      ? Math.min(...vv)
+      : Math.max(...vv);
+
+    if(i===0) ctx.moveTo(X(t),Y(env));
+    else ctx.lineTo(X(t),Y(env));
+  }
+
+  ctx.stroke();
+
+  // Оптимальная точка и линии к осям.
+  const yOpt=Y(value);
+  const xOpt=X(xOptimal);
+
+  ctx.save();
+  ctx.setLineDash([5,4]);
+  ctx.strokeStyle="#7ca9c4";
+  ctx.lineWidth=1.3;
+
+  ctx.beginPath();
+  ctx.moveTo(xOpt,yOpt);
+  ctx.lineTo(p.l,yOpt);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(xOpt,yOpt);
+  ctx.lineTo(xOpt,height-p.b);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Точка оптимума.
+  ctx.fillStyle="#244e6a";
+  ctx.beginPath();
+  ctx.arc(xOpt,yOpt,5,0,Math.PI*2);
+  ctx.fill();
+
+  // Отметка оптимального значения на оси Y.
+  ctx.fillStyle="#244e6a";
+  ctx.beginPath();
+  ctx.arc(p.l,yOpt,3,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.strokeStyle="#244e6a";
+  ctx.lineWidth=1.5;
+  ctx.beginPath();
+  ctx.moveTo(p.l-5,yOpt);
+  ctx.lineTo(p.l+5,yOpt);
+  ctx.stroke();
+
+  ctx.fillStyle="#244e6a";
+  ctx.font="bold 11px Arial";
+  ctx.textAlign="left";
+  ctx.fillText(
+    `${valueSymbol} = ${fmt(value)}`,
+    p.l+8,
+    yOpt-7
+  );
+
+  ctx.textAlign="center";
+  ctx.fillText(
+    `x₁ = ${fmt(xOptimal)}`,
+    xOpt,
+    height-p.b+16
+  );
+
+  ctx.fillStyle="#8295a3";
+  ctx.font="11px Arial";
+  ctx.fillText(
+    "Вероятность x₁",
+    p.l+pw/2,
+    height-3
+  );
 }
+
+function ensureDynamicStyles(){
+  if($("dynamicMethodStyles")) return;
+
+  const style=document.createElement("style");
+  style.id="dynamicMethodStyles";
+
+  style.textContent=`
+    .method-results{
+      display:grid;
+      grid-template-columns:1fr 1fr;
+      gap:14px;
+      margin-top:18px
+    }
+    .method-result{
+      min-width:0;
+      padding:18px;
+      border:1px solid var(--blue-200);
+      border-radius:14px;
+      background:var(--blue-50)
+    }
+    .method-result h3{
+      margin:0 0 12px;
+      color:var(--blue-950);
+      font-size:17px
+    }
+    .method-result .result-grid{
+      grid-template-columns:1fr;
+      gap:9px;
+      margin-top:0
+    }
+    .method-result .result-card{
+      background:#fff;
+      padding:13px
+    }
+    .method-result .result-vector{
+      font-size:19px;
+      margin:7px 0 4px
+    }
+    .method-explanations{
+      display:grid;
+      grid-template-columns:1fr 1fr;
+      gap:14px;
+      margin-top:14px
+    }
+    .method-explanation{
+      min-width:0
+    }
+    .method-explanation h3{
+      margin:0 0 9px;
+      color:var(--blue-950);
+      font-size:17px
+    }
+    .method-explanation .math-line{
+      overflow-wrap:anywhere
+    }
+    @media(max-width:760px){
+      .method-results,.method-explanations{
+        grid-template-columns:1fr
+      }
+    }
+  `;
+
+  document.head.appendChild(style);
+}
+
+function makeMethodResult(title,method,priceLabel){
+  return `<article class="method-result">
+    <h3>${title}</h3>
+    <div class="result-grid">
+      <div class="result-card">
+        <div class="result-caption">Стратегия первого игрока</div>
+        <div class="result-vector">x* = ${vec(method.x)}</div>
+        <div class="result-note">Вероятности A₁ и A₂</div>
+      </div>
+      <div class="result-card">
+        <div class="result-caption">Стратегия второго игрока</div>
+        <div class="result-vector">y* = ${vec(method.y)}</div>
+        <div class="result-note">Вероятности B₁, B₂ и B₃</div>
+      </div>
+      <div class="result-card value-card">
+        <div class="result-caption">${priceLabel}</div>
+        <div class="value-result">${fmt(method.value)}</div>
+        <div class="result-note">Цена в шкале исходной матрицы A</div>
+      </div>
+    </div>
+  </article>`;
+}
+
 function renderResult(s){
+  ensureDynamicStyles();
+
+  const grid=$("resultPanel").querySelector(".result-grid");
+  grid.style.gridTemplateColumns="1fr 1fr";
+
+  grid.innerHTML=
+    makeMethodResult(
+      "Метод 1. Исходная матрица A",
+      s.methodOriginal,
+      "Цена игры v₁"
+    )+
+    makeMethodResult(
+      "Метод 2. Двойственная матрица −Aᵀ",
+      s.methodDual,
+      "Цена игры v₂"
+    );
+
   $("resultPanel").hidden=false;
   $("details").hidden=true;
-  $("xResult").textContent=`x* = ${vec(s.x)}`;
-  $("yResult").textContent=`y* = ${vec(s.y)}`;
-  $("valueOriginalResult").textContent=`v₁ = ${fmt(s.valueOriginal)}`;
-  $("valueDualResult").textContent=`v₂ = ${fmt(s.valueDual)}`;
+
   $("detailsBtn").setAttribute("aria-expanded","false");
   $("detailsButtonText").textContent="Развернуть решение";
 }
 
+function methodExplanation(title,method,check,sourceMatrix,kind){
+  const isOriginal=kind==="original";
+  const x=method.x;
+  const y=method.y;
+  const v=method.value;
+
+  const payoffs=check.rowPayoffs.map(fmt).join("; ");
+  const opponent=check.colPayoffs.map(fmt).join("; ");
+
+  if(isOriginal){
+    return `<article class="panel method-explanation">
+      <h3>${title}</h3>
+      <p>По нижней огибающей исходной матрицы найдено x₁ = ${fmt(x[0])}, x₂ = ${fmt(x[1])}. Поэтому стратегия первого игрока этого метода: <strong>x*₁ = ${vec(x)}</strong>.</p>
+      <p>Затем отдельно для этой цены v₁ = ${fmt(v)} найдена допустимая стратегия второго игрока из условий A·y ≤ v₁ и y₁+y₂+y₃=1:</p>
+      <div class="math-line"><strong>y*₁ = ${vec(y)}</strong></div>
+      <p>Проверка: A·y = (${payoffs}), а xᵀ·A = (${opponent}). Все условия оптимальности выполнены: <strong>${check.success?"да":"нет"}</strong>.</p>
+      <p><strong>Ответ метода 1:</strong> x*₁ = ${vec(x)}, y*₁ = ${vec(y)}, v₁ = ${fmt(v)}.</p>
+    </article>`;
+  }
+
+  return `<article class="panel method-explanation">
+    <h3>${title}</h3>
+    <p>По минимуму верхней огибающей двойственной матрицы −Aᵀ найдено значение w₂ = ${fmt(-v)}. Вероятности столбцового игрока двойственной игры дают стратегию первого игрока исходной игры: <strong>x*₂ = ${vec(x)}</strong>.</p>
+    <p>Независимо от первого метода стратегия второго игрока восстановлена непосредственно из двойственной матрицы по условиям Bᵀ·y ≥ w₂, где B = −Aᵀ:</p>
+    <div class="math-line"><strong>y*₂ = ${vec(y)}</strong></div>
+    <p>Проверка в двойственной игре: B·x = (${payoffs}), Bᵀ·y = (${opponent}). Все условия выполнены: <strong>${check.success?"да":"нет"}</strong>.</p>
+    <p><strong>Ответ метода 2:</strong> x*₂ = ${vec(x)}, y*₂ = ${vec(y)}, v₂ = ${fmt(v)} (в шкале исходной матрицы).</p>
+  </article>`;
+}
+
+function renderDetails(s){
+  $("formulaOriginal").innerHTML=s.original.lines.map((l,j)=>
+    `<div class="formula-item"><strong>Стратегия B${j+1}</strong>V<sub>${j+1}</sub>(x₁) = ${fmt(s.A[0][j])}x₁ + ${fmt(s.A[1][j])}(1 − x₁)</div>`
+  ).join("");
+
+  $("formulaTransposed").innerHTML=s.dual.lines.map((l,j)=>
+    `<div class="formula-item"><strong>Строка B${j+1}</strong>U<sub>${j+1}</sub>(x₁) = −${fmt(s.A[0][j])}x₁ − ${fmt(s.A[1][j])}(1 − x₁)</div>`
+  ).join("");
+
+  const charts=$("details").querySelector(".charts-grid");
+  let explanations=$("methodExplanations");
+
+  if(!explanations){
+    explanations=document.createElement("div");
+    explanations.id="methodExplanations";
+    explanations.className="method-explanations";
+    charts.insertAdjacentElement("afterend",explanations);
+  }
+
+  explanations.innerHTML=
+    methodExplanation(
+      "Результат и проверка метода 1",
+      s.methodOriginal,
+      s.methodOriginal.check,
+      s.A,
+      "original"
+    )+
+    methodExplanation(
+      "Результат и проверка метода 2",
+      s.methodDual,
+      s.methodDual.check,
+      s.dual.B,
+      "dual"
+    );
+
+  // Старые одиночные блоки скрываем:
+  // вместо них выводятся два независимых решения.
+  ["candidateExplanation","yCalculation","verification"].forEach(id=>{
+    const node=$(id);
+    if(node){
+      const panel=node.closest(".panel");
+      if(panel) panel.hidden=true;
+    }
+  });
+}
+
+function renderSolution(s){
+  renderDetails(s);
+
+  requestAnimationFrame(()=>{
+    drawChart(
+      "chartOriginal",
+      s.original.lines,
+      "lower",
+      s.methodOriginal.x[0],
+      s.original.value,
+      "v₁"
+    );
+
+    drawChart(
+      "chartTransposed",
+      s.dual.lines,
+      "upper",
+      s.methodDual.x[0],
+      s.dual.value,
+      "w₂"
+    );
+  });
+}
+
 $("solveBtn").addEventListener("click",()=>{
   $("error").textContent="";
+
   try{
     currentSolution=solveGame(readMatrix());
     renderResult(currentSolution);
-    $("resultPanel").scrollIntoView({behavior:"smooth",block:"start"});
-  } catch(e){
+    $("resultPanel").scrollIntoView({
+      behavior:"smooth",
+      block:"start"
+    });
+  }catch(e){
     $("resultPanel").hidden=true;
     $("details").hidden=true;
     $("error").textContent=e.message||"Не удалось решить игру.";
   }
 });
+
 $("exampleBtn").addEventListener("click",()=>{
-  [4,2,6,1,5,3].forEach((v,i)=>$(["a11","a12","a13","a21","a22","a23"][i]).value=v);
+  [4,2,6,1,5,3].forEach((v,i)=>
+    $(
+      ["a11","a12","a13","a21","a22","a23"][i]
+    ).value=v
+  );
+
   $("error").textContent="";
 });
+
 $("detailsBtn").addEventListener("click",()=>{
   const opening=$("details").hidden;
+
   $("details").hidden=!opening;
   $("detailsBtn").setAttribute("aria-expanded",String(opening));
-  $("detailsButtonText").textContent=opening?"Свернуть решение":"Развернуть решение";
+  $("detailsButtonText").textContent=
+    opening?"Свернуть решение":"Развернуть решение";
+
   if(opening&&currentSolution){
     renderSolution(currentSolution);
-    $("details").scrollIntoView({behavior:"smooth",block:"start"});
+    $("details").scrollIntoView({
+      behavior:"smooth",
+      block:"start"
+    });
   }
 });
+
 window.addEventListener("resize",()=>{
-  if(currentSolution&&!$("details").hidden) renderSolution(currentSolution);
+  if(currentSolution&&!$("details").hidden){
+    renderSolution(currentSolution);
+  }
 });
+
 $("solveBtn").click();
