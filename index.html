@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Графический метод решения матричной игры 2×3">
+  <title>Графический метод матричных игр</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <div class="eyebrow">Дискретное программирование · Матричные игры</div>
+      <h1>Графический метод</h1>
+      <p class="subtitle">Решение матричной игры с двумя стратегиями первого игрока и тремя стратегиями второго игрока.</p>
+    </header>
+
+    <section class="panel input-panel">
+      <div class="section-heading">
+        <div>
+          <div class="step-label">01 / Исходные данные</div>
+          <h2>Матрица выигрышей</h2>
+        </div>
+        <span class="matrix-size">2 × 3</span>
+      </div>
+      <p class="hint">Введите элементы матрицы. Считается, что это выигрыши первого игрока: он максимизирует выигрыш, второй игрок его минимизирует.</p>
+      <div class="matrix-wrap">
+        <div class="matrix-bracket left-bracket" aria-hidden="true"></div>
+        <table class="matrix" aria-label="Матрица выигрышей 2 на 3">
+          <thead><tr><th></th><th>B₁</th><th>B₂</th><th>B₃</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">A₁</th>
+              <td><input id="a11" type="number" step="any" value="4" aria-label="a11"></td>
+              <td><input id="a12" type="number" step="any" value="2" aria-label="a12"></td>
+              <td><input id="a13" type="number" step="any" value="6" aria-label="a13"></td>
+            </tr>
+            <tr><th scope="row">A₂</th>
+              <td><input id="a21" type="number" step="any" value="1" aria-label="a21"></td>
+              <td><input id="a22" type="number" step="any" value="5" aria-label="a22"></td>
+              <td><input id="a23" type="number" step="any" value="3" aria-label="a23"></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="matrix-bracket right-bracket" aria-hidden="true"></div>
+      </div>
+      <div class="input-actions">
+        <button class="button button-primary" id="solveBtn">Рассчитать игру</button>
+        <button class="button button-quiet" id="exampleBtn" type="button">Вернуть пример</button>
+      </div>
+      <div class="error-message" id="error" role="alert" aria-live="polite"></div>
+    </section>
+
+    <section class="panel result-panel" id="resultPanel" hidden>
+      <div class="section-heading">
+        <div>
+          <div class="step-label">02 / Результат</div>
+          <h2>Оптимальное решение</h2>
+        </div>
+        <span class="status-pill">Найдено</span>
+      </div>
+      <div class="result-grid">
+        <article class="result-card">
+          <div class="result-caption">Ответ по исходной матрице A</div>
+          <div class="result-vector" id="xResult">x* = (—; —)</div>
+          <div class="result-note">Оптимальная стратегия первого игрока</div>
+          <div class="value-result" id="valueOriginalResult">v₁ = —</div>
+          <div class="result-note">Цена игры, найденная по исходной задаче</div>
+        </article>
+        <article class="result-card">
+          <div class="result-caption">Ответ по двойственной матрице −Aᵀ</div>
+          <div class="result-vector" id="yResult">y* = (—; —; —)</div>
+          <div class="result-note">Оптимальная стратегия второго игрока</div>
+          <div class="value-result" id="valueDualResult">v₂ = —</div>
+          <div class="result-note">Цена исходной игры, восстановленная из двойственной задачи</div>
+        </article>
+      </div>
+      <div class="details-toggle-wrap">
+        <button class="button button-outline" id="detailsBtn" aria-expanded="false" aria-controls="details">
+          <span id="detailsButtonText">Развернуть решение</span>
+          <span class="chevron" aria-hidden="true">⌄</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="details" id="details" hidden>
+      <div class="charts-grid">
+        <div class="panel chart-panel">
+          <div class="step-label">03 / Первый графический этап</div>
+          <h2>Исходная матрица A</h2>
+          <p class="hint">Строим три функции ожидаемого выигрыша. Максимум нижней огибающей определяет оптимальную стратегию первого игрока и цену игры.</p>
+          <div class="formula-list" id="formulaOriginal"></div>
+          <div class="chart-container"><canvas id="chartOriginal" aria-label="График исходной матрицы и нижней огибающей"></canvas></div>
+          <p class="chart-explanation">Тёмная линия — нижняя огибающая трёх прямых. Ищем её максимум на отрезке от 0 до 1.</p>
+        </div>
+        <div class="panel chart-panel">
+          <div class="step-label">04 / Второй графический этап</div>
+          <h2>Двойственная матрица −Aᵀ</h2>
+          <p class="hint">Для второго графического этапа используем матрицу −Aᵀ. Минимум верхней огибающей равен −v.</p>
+          <div class="formula-list" id="formulaTransposed"></div>
+          <div class="chart-container"><canvas id="chartTransposed" aria-label="График двойственной матрицы и верхней огибающей"></canvas></div>
+          <p class="chart-explanation">Тёмная линия — верхняя огибающая. Ищем её минимум; полученное значение равно −v.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="step-label">05 / Оптимальная стратегия первого игрока</div>
+        <h2>Поиск максимума нижней огибающей</h2>
+        <div id="candidateExplanation" class="solution-text"></div>
+      </div>
+
+      <div class="panel">
+        <div class="step-label">06 / Оптимальная стратегия второго игрока</div>
+        <h2>Определение вероятностей y₁, y₂, y₃</h2>
+        <div id="yCalculation" class="solution-text"></div>
+      </div>
+
+      <div class="panel final-check">
+        <div class="step-label">07 / Проверка</div>
+        <h2>Проверка условий оптимальности</h2>
+        <div id="verification" class="solution-text"></div>
+      </div>
+    </section>
+
+    <footer>Интерактивная реализация графического метода для матричных игр 2 × 3</footer>
+  </main>
+</body>
+</html>
